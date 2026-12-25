@@ -1,0 +1,9 @@
+REM Diagnostic reseau macOS via Spotlight + Terminal
+DEFAULT_STRING_DELAY 12
+DELAY 700
+GUI SPACE
+DELAY 500
+STRING Terminal
+ENTER
+DELAY 1000
+STRINGLN sw_vers && ifconfig | grep "inet "

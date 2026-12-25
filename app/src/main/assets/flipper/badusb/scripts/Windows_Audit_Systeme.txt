@@ -1,0 +1,11 @@
+REM Audit systeme Windows rapide (OS, utilisateur, disques, ports en ecoute)
+DEFAULT_STRING_DELAY 10
+DELAY 700
+GUI r
+DELAY 500
+STRING powershell
+ENTER
+DELAY 1200
+STRINGLN Get-ComputerInfo | Select-Object CsName, WindowsProductName, OsHardwareAbstractionLayer
+DELAY 300
+STRINGLN netstat -ano | Select-String "LISTENING" | Select-Object -First 15

@@ -1,0 +1,6 @@
+REM Test rapide du clavier sans fil Bluetooth BadKB depuis Galaxy S26
+DEFAULT_STRING_DELAY 15
+DELAY 600
+STRINGLN Bonjour depuis Flipper-Kali S26 (BadKB Bluetooth) !
+DELAY 300
+STRINGLN Clavier actif et pret pour vos scripts DuckyScript.

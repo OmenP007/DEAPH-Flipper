@@ -1,0 +1,10 @@
+REM Deplace le curseur doucement pour empecher la mise en veille du PC
+DEFAULT_DELAY 500
+DELAY 500
+MOUSEMOVE 18 0
+DELAY 400
+MOUSEMOVE -18 0
+DELAY 400
+MOUSEMOVE 0 12
+DELAY 400
+MOUSEMOVE 0 -12

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- STMicroelectronics (Flipper Zero Virtual COM / DFU) -->
+    <usb-device vendor-id="1155" />
+    <!-- Silicon Labs CP210x (ESP32 / RF modules) -->
+    <usb-device vendor-id="4292" />
+    <!-- WCH CH340/CH341 (Serial RF / IR dongles) -->
+    <usb-device vendor-id="6790" />
+    <!-- FTDI Serial Bridges -->
+    <usb-device vendor-id="1027" />
+    <!-- Espressif Native USB-Serial/JTAG (ESP32-S2/S3/C3) -->
+    <usb-device vendor-id="12346" />
+</resources>
