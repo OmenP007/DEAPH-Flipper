@@ -1,16 +1,46 @@
-# DEAPH-Flipper
+<p align="center">
+  <img src="docs/media/social-preview.png" alt="DEAPH-Flipper 1:1 Landscape Chassis" width="100%" />
+</p>
 
-**DEAPH-Flipper** is an open-source Android app (Kotlin + Jetpack Compose + C/C++ NDK) that brings an authentic Flipper Zero-style interface and native firmware codecs to Android, with a **1:1 horizontal physical chassis in landscape mode**, a simplified tool mode, and a **hybrid firmware/resource package installer** (`.tgz`, `.tar.gz`, `.tar`, `.zip`).
+<h1 align="center">DEAPH-Flipper</h1>
+
+<p align="center">
+  <strong>Flipper Zero-style Android interface with a 1:1 landscape chassis, native <code>flipperzero-firmware</code> C/C++ NDK codecs, <code>mJS</code>, 27 LFRFID protocols, Bluetooth HID BadKB, NFC, and a hybrid <code>.tgz/.zip</code> firmware resource installer.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/OmenP007/DEAPH-Flipper/releases/download/v2.0.0/DEAPH-Flipper-v2.0.0-debug.apk">
+    <img src="https://img.shields.io/badge/Download-APK%20v2.0.0%20(debug)-FF7A00?style=for-the-badge&logo=android&logoColor=white" alt="Download APK v2.0.0" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge" alt="GPLv3 License" />
+  </a>
+  <img src="https://img.shields.io/badge/Android-12%2B%20(arm64%20%7C%20x86__64)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 12+" />
+</p>
 
 > *Un port Android inspiré du Flipper Zero (interface physique 1:1 en mode paysage, noyau C/C++ NDK compilé depuis `flipperzero-firmware`, moteur JS `mJS`, 27 protocoles LFRFID, BadKB Bluetooth HID, NFC 13.56 MHz et importateur de paquets firmware `.tgz`/`.zip`).*
 
-## Demo Video
+## Download (Test Build)
 
-Watch the live Android hardware capture (`SM_S942B`, Portrait + Menu + Simple Mode + 1:1 Landscape):
+- **[DEAPH-Flipper-v2.0.0-debug.apk](https://github.com/OmenP007/DEAPH-Flipper/releases/download/v2.0.0/DEAPH-Flipper-v2.0.0-debug.apk)** (`66 MB`, Android 12+ / `minSdk 31`, `arm64-v8a` & `x86_64`, debug-signed)
+  - SHA-256: `6765EA58AA666371F30ABC7A89E166ADBC8D2715FFB097D801EFF74983E046B4`
+- All release assets: [Releases / v2.0.0](https://github.com/OmenP007/DEAPH-Flipper/releases/tag/v2.0.0)
 
-- [docs/media/deaph-flipper-demo.mp4](docs/media/deaph-flipper-demo.mp4)
+## Screenshots & Live Demo
 
-*(Also attached to the GitHub Release assets for easy streaming/download.)*
+<p align="center">
+  <img src="docs/media/deaph-flipper-demo.gif" alt="DEAPH-Flipper Live Demo" width="280" />
+</p>
+
+<p align="center">
+  <img src="docs/media/screen-landscape.png" alt="1:1 Horizontal Flipper Zero Chassis" width="90%" />
+</p>
+
+| Portrait Chassis | Flipper Menu | Simple Mode (`1.5.1.tar` imported) | Virtual SD `/ext` |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/media/screen-portrait.png" alt="Portrait Flipper Chassis" width="200" /> | <img src="docs/media/screen-menu.png" alt="Flipper Menu" width="200" /> | <img src="docs/media/screen-simple.png" alt="Simple Mode Home" width="200" /> | <img src="docs/media/screen-sd-ext.png" alt="Virtual SD /ext" width="200" /> |
+
+Full MP4 capture (`1.58 MB`): [docs/media/deaph-flipper-demo.mp4](docs/media/deaph-flipper-demo.mp4) · [GitHub Release stream/download](https://github.com/OmenP007/DEAPH-Flipper/releases/download/v2.0.0/deaph-flipper-demo.mp4)
 
 ## Features
 
