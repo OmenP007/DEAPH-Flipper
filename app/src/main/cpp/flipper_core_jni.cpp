@@ -510,6 +510,38 @@ extern "C" JNIEXPORT jstring JNICALL
 }
 
 extern "C" JNIEXPORT jstring JNICALL
+    Java_com_deaph_flipper_nativecore_FlipperNativeBridge_nativeDecodeRfidData(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring protocolName,
+        jstring hexData) {
+    std::string proto = toStdString(env, protocolName);
+    std::vector<uint8_t> raw = parseHexBytes(toStdString(env, hexData));
+
+    ProtocolDict* dict = protocol_dict_alloc(lfrfid_protocols, LFRFIDProtocolMax);
+    ProtocolId pid = protocol_dict_get_protocol_by_name(dict, proto.c_str());
+    if(pid == PROTOCOL_NO) {
+        protocol_dict_free(dict);
+        return env->NewStringUTF("ERROR|Protocole RFID 125 kHz inconnu");
+    }
+
+    size_t required = protocol_dict_get_data_size(dict, static_cast<size_t>(pid));
+    raw.resize(required, 0);
+    protocol_dict_set_data(dict, static_cast<size_t>(pid), raw.data(), required);
+
+    FuriString* rendered = furi_string_alloc();
+    protocol_dict_render_data(dict, rendered, static_cast<size_t>(pid));
+
+    std::string out = std::string("Protocole : ") + protocol_dict_get_name(dict, static_cast<size_t>(pid)) +
+                      " (" + protocol_dict_get_manufacturer(dict, static_cast<size_t>(pid)) + ")\n" +
+                      std::string(furi_string_get_cstr(rendered));
+
+    furi_string_free(rendered);
+    protocol_dict_free(dict);
+    return env->NewStringUTF(out.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
     Java_com_deaph_flipper_nativecore_FlipperNativeBridge_nativeEvalJs(
         JNIEnv* env,
         jobject /* thiz */,

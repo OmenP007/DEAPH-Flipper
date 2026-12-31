@@ -1,11 +1,14 @@
 package com.deaph.flipper.hal
 
 import android.app.Activity
+import android.nfc.NdefMessage
+import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.nfc.tech.MifareUltralight
 import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
 import android.nfc.tech.NfcA
 import android.nfc.tech.NfcB
 import android.nfc.tech.NfcF
@@ -53,6 +56,81 @@ class NfcHalManager(
     fun stopReaderMode(activity: Activity) {
         runCatching { activeAdapter?.disableReaderMode(activity) }
         activeAdapter = null
+    }
+
+    fun startWriteMode(
+        activity: Activity,
+        request: NdefWriteRequest,
+        onResult: (Result<String>) -> Unit
+    ): Boolean {
+        val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return false
+        if (!adapter.isEnabled) return false
+
+        val flags = NfcAdapter.FLAG_READER_NFC_A or
+            NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NFC_F or
+            NfcAdapter.FLAG_READER_NFC_V or
+            NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+
+        adapter.enableReaderMode(
+            activity,
+            { tag ->
+                val res = writeNdef(tag, request)
+                stopReaderMode(activity)
+                onResult(res)
+            },
+            flags,
+            null
+        )
+        activeAdapter = adapter
+        return true
+    }
+
+    fun writeNdef(tag: Tag, request: NdefWriteRequest): Result<String> = runCatching {
+        val record = when (request.type) {
+            NdefWriteType.URI -> NdefRecord(
+                NdefRecord.TNF_WELL_KNOWN,
+                NdefRecord.RTD_URI,
+                ByteArray(0),
+                NdefPayloadBuilder.buildUriPayload(request.primaryValue)
+            )
+            NdefWriteType.TEXT -> NdefRecord(
+                NdefRecord.TNF_WELL_KNOWN,
+                NdefRecord.RTD_TEXT,
+                ByteArray(0),
+                NdefPayloadBuilder.buildTextPayload(request.primaryValue)
+            )
+            NdefWriteType.WIFI -> NdefRecord(
+                NdefRecord.TNF_MIME_MEDIA,
+                "application/vnd.wfa.wsc".encodeToByteArray(),
+                ByteArray(0),
+                NdefPayloadBuilder.buildWifiWscPayload(
+                    ssid = request.primaryValue,
+                    password = request.secondaryValue,
+                    wpa2 = request.wifiAuthWpa2
+                )
+            )
+        }
+        val msg = NdefMessage(arrayOf(record))
+        val msgBytes = msg.toByteArray().size
+
+        val ndef = Ndef.get(tag)
+        if (ndef != null) {
+            ndef.use {
+                it.connect()
+                if (!it.isWritable) error("Ce tag NFC est protégé en lecture seule.")
+                if (msgBytes > it.maxSize) error("Contenu trop grand (${msgBytes} o > ${it.maxSize} o).")
+                it.writeNdefMessage(msg)
+                return@runCatching "Tag écrit (${msgBytes} o • UID ${tag.id.toSpacedHex()})"
+            }
+        }
+        val formatable = NdefFormatable.get(tag)
+            ?: error("Tag non compatible NDEF (pas formatable).")
+        formatable.use {
+            it.connect()
+            it.format(msg)
+            "Tag formaté et écrit (${msgBytes} o • UID ${tag.id.toSpacedHex()})"
+        }
     }
 
     fun inspectTag(tag: Tag): NfcScanResult {

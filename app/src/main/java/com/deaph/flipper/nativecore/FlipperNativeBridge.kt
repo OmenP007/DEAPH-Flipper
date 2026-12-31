@@ -39,6 +39,7 @@ object FlipperNativeBridge {
     external fun nativeCrc32Hex(hexData: String): String
     external fun nativeListRfidProtocols(): Array<String>
     external fun nativeBuildRfidFile(protocolName: String, hexData: String): String
+    external fun nativeDecodeRfidData(protocolName: String, hexData: String): String
     external fun nativeEvalJs(scriptSource: String): String
 
     fun initStorage(rootDir: File) {

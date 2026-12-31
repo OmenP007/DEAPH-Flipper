@@ -1,6 +1,7 @@
 package com.deaph.flipper.ui
 
 import android.app.Activity
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -55,7 +56,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -68,10 +72,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deaph.flipper.badusb.DuckyRunPhase
 import com.deaph.flipper.firmware.FirmwareMenuStyle
 import com.deaph.flipper.hal.FlipperHceService
+import com.deaph.flipper.hal.NdefWriteRequest
+import com.deaph.flipper.hal.NdefWriteType
 import com.deaph.flipper.hal.UsbOtgBridge
 import com.deaph.flipper.storage.BadUsbPayload
 import com.deaph.flipper.storage.FlipperStoredFile
+import com.deaph.flipper.storage.IrFileBuilder
 import com.deaph.flipper.storage.JsFlipperScript
+import com.deaph.flipper.storage.SubGhzInfo
 import com.deaph.flipper.ui.theme.CyberCyan
 import com.deaph.flipper.ui.theme.CyberMuted
 import com.deaph.flipper.ui.theme.CyberSurface
@@ -413,6 +421,11 @@ private fun SimplePayloadsTab(
 
             PayloadSection.IR -> {
                 val activeCat = state.irCategories.firstOrNull { it.id == state.selectedIrCategoryId } ?: state.irCategories.firstOrNull()
+                var irFileName by remember { mutableStateOf("custom_remote.ir") }
+                var irSigName by remember { mutableStateOf("Power") }
+                var irProto by remember { mutableStateOf("NEC") }
+                var irAddr by remember { mutableStateOf("04 00 00 00") }
+                var irCmd by remember { mutableStateOf("08 00 00 00") }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         Card(colors = CardDefaults.cardColors(containerColor = CyberSurfaceAlt), shape = RoundedCornerShape(12.dp)) {
@@ -468,12 +481,44 @@ private fun SimplePayloadsTab(
                             }
                         }
                     }
+                    item {
+                        SectionCard("Créateur de fichier .ir (FlipperFormat)") {
+                            Text("Crée de vrais signaux infrarouges enregistrés dans /ext/infrared/.", color = CyberMuted, fontSize = 12.sp)
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                IrFileBuilder.SUPPORTED_PROTOCOLS.forEach { p ->
+                                    FilterChip(selected = irProto == p, onClick = { irProto = p }, label = { Text(p, fontSize = 11.sp) })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = irFileName, onValueChange = { irFileName = it }, label = { Text("Fichier") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = irSigName, onValueChange = { irSigName = it }, label = { Text("Signal") }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = irAddr, onValueChange = { irAddr = it }, label = { Text("Adresse Hex") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = irCmd, onValueChange = { irCmd = it }, label = { Text("Commande Hex") }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { viewModel.createIrSignalFile(irFileName, irSigName, irProto, irAddr, irCmd) }) {
+                                Text("Enregistrer .ir")
+                            }
+                            if (state.irBuilderResult.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(state.irBuilderResult, color = KaliGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            }
+                        }
+                    }
                 }
             }
 
             PayloadSection.NFC -> {
                 val activity = LocalContext.current as? Activity
                 val hceLogs by FlipperHceService.logs.collectAsStateWithLifecycle()
+                var writeType by remember { mutableStateOf(NdefWriteType.URI) }
+                var writePrimary by remember { mutableStateOf("https://github.com/OmenP007/DEAPH-Flipper") }
+                var writeSecondary by remember { mutableStateOf("") }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
                         SectionCard("Scanner un badge / carte NFC") {
@@ -499,6 +544,63 @@ private fun SimplePayloadsTab(
                                         scan.pageDump.take(12).forEach { Text(it, color = Color(0xFFB7C4D6), fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    item {
+                        SectionCard("Écrivain NFC NDEF (URL / Texte / Wi-Fi)") {
+                            Text("Écrit un vrai enregistrement NDEF sur un tag NTAG / Ultralight vierge ou réinscriptible.", color = CyberMuted, fontSize = 12.sp)
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NdefWriteType.entries.forEach { t ->
+                                    FilterChip(selected = writeType == t, onClick = { writeType = t }, label = { Text(t.label, fontSize = 11.sp) })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = writePrimary,
+                                onValueChange = { writePrimary = it },
+                                label = {
+                                    Text(
+                                        when (writeType) {
+                                            NdefWriteType.URI -> "URL (https://...)"
+                                            NdefWriteType.TEXT -> "Texte"
+                                            NdefWriteType.WIFI -> "Nom Wi-Fi (SSID)"
+                                        }
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (writeType == NdefWriteType.WIFI) {
+                                Spacer(Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = writeSecondary,
+                                    onValueChange = { writeSecondary = it },
+                                    label = { Text("Mot de passe WPA2 (optionnel)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    if (activity != null) {
+                                        if (state.nfcWriteArmed) viewModel.cancelNfcWrite(activity)
+                                        else viewModel.armNfcWrite(activity, NdefWriteRequest(writeType, writePrimary, writeSecondary))
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = if (state.nfcWriteArmed) Color(0xFFDC2626) else FlipperOrange)
+                            ) {
+                                Text(
+                                    if (state.nfcWriteArmed) "Annuler écriture" else "Écrire sur tag NFC",
+                                    color = if (state.nfcWriteArmed) Color.White else Color.Black,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (state.nfcWriteStatus.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(state.nfcWriteStatus, color = CyberCyan, fontSize = 12.sp)
                             }
                         }
                     }
@@ -546,33 +648,93 @@ private fun SimplePayloadsTab(
                 }
             }
 
-            PayloadSection.RF -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    SectionCard("Générateur Clé 125 kHz (.rfid — ${state.rfidProtocols.size} protocoles C)") {
-                        Text("Crée de vraies clés Flipper RFID 125 kHz validées par lib/lfrfid.", color = CyberMuted, fontSize = 12.sp)
-                        Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    state.rfidProtocols.take(12).forEach { (proto, _, _) ->
-                                FilterChip(selected = selectedRfidProto == proto, onClick = { selectedRfidProto = proto }, label = { Text(proto, fontSize = 11.sp) })
+            PayloadSection.RF -> {
+                var subInput by remember { mutableStateOf("Filetype: Flipper SubGhz RAW File\nVersion: 1\nFrequency: 433920000\nPreset: FuriHalSubGhzPresetOok650Async\nProtocol: RAW\nRAW_Data: 500 -500 1000 -250 750 -500 500 -1000") }
+                var subKeyHex by remember { mutableStateOf("00 00 00 00 00 54 12 AB") }
+                val subFiles = state.archiveFiles.filter { it.extension.equals("sub", true) }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        SectionCard("RFID 125 kHz (.rfid — ${state.rfidProtocols.size} protocoles C)") {
+                            Text("Génère ET décode de vraies clés Flipper via lib/lfrfid (Facility Code / Card ID / Parité).", color = CyberMuted, fontSize = 12.sp)
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                state.rfidProtocols.take(16).forEach { (proto, _, _) ->
+                                    FilterChip(selected = selectedRfidProto == proto, onClick = { selectedRfidProto = proto }, label = { Text(proto, fontSize = 11.sp) })
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = rfidHex, onValueChange = { rfidHex = it }, label = { Text("Données Hex") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { viewModel.createRfidKey(selectedRfidProto, rfidHex) }, modifier = Modifier.weight(1f)) {
+                                    Text("Créer .rfid", maxLines = 1)
+                                }
+                                OutlinedButton(onClick = { viewModel.decodeRfidKey(selectedRfidProto, rfidHex) }, modifier = Modifier.weight(1f)) {
+                                    Text("Décoder (C)", maxLines = 1)
+                                }
+                            }
+                            if (state.rfidDecodeResult.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(state.rfidDecodeResult, color = CyberCyan, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            }
+                            if (state.rfidBuildResult.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(state.rfidBuildResult, color = KaliGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = rfidHex, onValueChange = { rfidHex = it }, label = { Text("Données Hex") }, singleLine = true, modifier = Modifier.weight(1f))
-                            Button(onClick = { viewModel.createRfidKey(selectedRfidProto, rfidHex) }) { Text("Créer") }
-                        }
-                        if (state.rfidBuildResult.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(state.rfidBuildResult, color = KaliGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        }
                     }
-                }
-                item {
-                    SectionCard("Sub-GHz (300–928 MHz)") {
-                        Text("La capture/émission radio physique nécessite un module CC1101 ou un Flipper Zero branché en USB-C.", color = CyberMuted, fontSize = 12.sp)
+                    item {
+                        SectionCard("Analyseur Sub-GHz (.sub & Forme d'onde RAW)") {
+                            Text("Analyse les fichiers .sub et visualise les impulsions RAW_Data. La radio 300–928 MHz physique exige un module CC1101 externe.", color = CyberMuted, fontSize = 12.sp)
+                            if (subFiles.isNotEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    subFiles.take(8).forEach { sf ->
+                                        FilterChip(selected = false, onClick = { viewModel.analyzeSubGhzFile(sf) }, label = { Text(sf.name, fontSize = 11.sp) })
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = subInput,
+                                onValueChange = { subInput = it },
+                                label = { Text("Contenu .sub") },
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { viewModel.analyzeSubGhzText(subInput, "Saisie") }, modifier = Modifier.weight(1f)) {
+                                    Text("Analyser .sub", maxLines = 1)
+                                }
+                                OutlinedButton(onClick = { viewModel.createSubGhzSampleFile(433920000L, "Princeton", subKeyHex) }, modifier = Modifier.weight(1f)) {
+                                    Text("Créer Princeton", maxLines = 1)
+                                }
+                            }
+                            if (state.subGhzFeedback.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(state.subGhzFeedback, color = FlipperOrange, fontSize = 11.sp)
+                            }
+                            state.subGhzPreview?.let { info ->
+                                Spacer(Modifier.height(8.dp))
+                                Column(
+                                    Modifier.fillMaxWidth().background(CyberSurfaceAlt, RoundedCornerShape(10.dp)).padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    info.summaryLines.forEach { line ->
+                                        Text(line, color = KaliGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                                    }
+                                    if (info.rawTimingsUs.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        SubGhzWaveformCanvas(info)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -800,5 +962,33 @@ fun SectionCard(title: String, content: @Composable () -> Unit) {
             Spacer(Modifier.height(6.dp))
             content()
         }
+    }
+}
+
+@Composable
+private fun SubGhzWaveformCanvas(info: SubGhzInfo) {
+    val timings = info.rawTimingsUs.take(120)
+    val totalAbs = timings.sumOf { kotlin.math.abs(it.toLong()) }.coerceAtLeast(1L).toFloat()
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .background(Color(0xFF06090D), RoundedCornerShape(8.dp))
+            .border(1.dp, FlipperOrange.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .padding(6.dp)
+    ) {
+        val highY = size.height * 0.2f
+        val lowY = size.height * 0.82f
+        drawLine(Color(0x33FFFFFF), Offset(0f, size.height * 0.51f), Offset(size.width, size.height * 0.51f), strokeWidth = 1f)
+        val path = Path()
+        var x = 0f
+        timings.forEachIndexed { idx, pulse ->
+            val y = if (pulse >= 0) highY else lowY
+            val segW = (kotlin.math.abs(pulse).toFloat() / totalAbs) * size.width
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            x += segW
+            path.lineTo(x.coerceAtMost(size.width), y)
+        }
+        drawPath(path, color = FlipperOrange, style = Stroke(width = 3f))
     }
 }

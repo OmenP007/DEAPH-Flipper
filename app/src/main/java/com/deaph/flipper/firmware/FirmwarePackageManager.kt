@@ -269,7 +269,7 @@ object FirmwarePackageManager {
     fun builtInFirmware(): InstalledFirmware = InstalledFirmware(
         id = "builtin-deaph",
         name = "DEAPH-Flipper Core",
-        version = "2.1.0",
+        version = "2.2.0",
         target = "android",
         sourceFile = "built-in",
         hasStm32Dfu = false,

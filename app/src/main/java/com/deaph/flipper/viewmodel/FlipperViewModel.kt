@@ -26,6 +26,8 @@ import com.deaph.flipper.hal.DolphinXpStore
 import com.deaph.flipper.hal.FlipperFeedback
 import com.deaph.flipper.hal.HardwareProfile
 import com.deaph.flipper.hal.IrTransmitter
+import com.deaph.flipper.hal.NdefWriteRequest
+import com.deaph.flipper.hal.NdefWriteType
 import com.deaph.flipper.hal.NfcHalManager
 import com.deaph.flipper.hal.NfcScanResult
 import com.deaph.flipper.hal.UsbOtgBridge
@@ -38,7 +40,11 @@ import com.deaph.flipper.storage.FlipperAssetsRepo
 import com.deaph.flipper.storage.FlipperStoredFile
 import com.deaph.flipper.storage.IrButtonPreset
 import com.deaph.flipper.storage.IrCategoryBundle
+import com.deaph.flipper.storage.IrFileBuilder
 import com.deaph.flipper.storage.JsFlipperScript
+import com.deaph.flipper.storage.RfidFileAnalyzer
+import com.deaph.flipper.storage.SubGhzAnalyzer
+import com.deaph.flipper.storage.SubGhzInfo
 import com.deaph.flipper.ui.flipper.FlipperSpriteLoader
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +174,10 @@ data class DeaphUiState(
     val jsOutput: String = "",
     val rfidProtocols: List<Triple<String, String, Int>> = emptyList(),
     val rfidBuildResult: String = "",
+    val rfidDecodeResult: String = "",
+    val subGhzPreview: SubGhzInfo? = null,
+    val subGhzFeedback: String = "",
+    val irBuilderResult: String = "",
     val irCategories: List<IrCategoryBundle> = emptyList(),
     val selectedIrCategoryId: String = "tv",
     val irSweepActive: Boolean = false,
@@ -175,6 +185,8 @@ data class DeaphUiState(
     val irSweepTotal: Int = 0,
     val lastIrFeedback: String = "",
     val nfcReaderActive: Boolean = false,
+    val nfcWriteArmed: Boolean = false,
+    val nfcWriteStatus: String = "",
     val lastNfcScan: NfcScanResult? = null,
     val bleScanning: Boolean = false,
     val bleStatus: String = "Appuie sur Scanner pour détecter les appareils.",
@@ -554,6 +566,66 @@ class FlipperViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun decodeRfidKey(protocolName: String, hexData: String) {
+        val details = RfidFileAnalyzer.decodeWithNative(protocolName, hexData)
+        _uiState.update { it.copy(rfidDecodeResult = details) }
+    }
+
+    fun analyzeSubGhzFile(file: FlipperStoredFile) {
+        val raw = archiveStore.readTextFile(file.name, file.absolutePath)
+        analyzeSubGhzText(raw, file.name)
+    }
+
+    fun analyzeSubGhzText(rawContent: String, sourceLabel: String = "Saisie") {
+        val info = SubGhzAnalyzer.parse(rawContent)
+        if (info == null) {
+            _uiState.update {
+                it.copy(
+                    subGhzPreview = null,
+                    subGhzFeedback = "Format .sub invalide ($sourceLabel). En-tête 'Filetype: Flipper SubGhz ...' attendu."
+                )
+            }
+        } else {
+            val updated = xpStore.addXp(5)
+            _uiState.update {
+                it.copy(
+                    subGhzPreview = info,
+                    subGhzFeedback = "Analysé : $sourceLabel",
+                    dolphin = updated
+                )
+            }
+        }
+    }
+
+    fun createSubGhzSampleFile(freqHz: Long, protocol: String, keyHex: String) {
+        val content = SubGhzAnalyzer.buildKeyFile(frequencyHz = freqHz, protocol = protocol, keyHex = keyHex)
+        val safeHex = keyHex.replace(Regex("[^A-Fa-f0-9]"), "").take(8).ifBlank { "0000" }
+        val fileName = "${protocol}_$safeHex.sub"
+        archiveStore.saveTextFile(fileName, content)
+        val info = SubGhzAnalyzer.parse(content)
+        _uiState.update {
+            it.copy(
+                subGhzPreview = info,
+                subGhzFeedback = "Créé /ext/subghz/$fileName (TX physique : module CC1101 requis)"
+            )
+        }
+        refreshHardwareAndFiles()
+    }
+
+    fun createIrSignalFile(fileName: String, signalName: String, protocol: String, addrHex: String, cmdHex: String) {
+        val cleanFile = if (fileName.endsWith(".ir", true)) fileName else "$fileName.ir"
+        val content = IrFileBuilder.buildParsedSignalFile(signalName, protocol, addrHex, cmdHex)
+        archiveStore.saveTextFile(cleanFile, content)
+        val updated = xpStore.addXp(10)
+        _uiState.update {
+            it.copy(
+                irBuilderResult = "Créé /ext/infrared/$cleanFile\n$content",
+                dolphin = updated
+            )
+        }
+        refreshHardwareAndFiles()
+    }
+
     // --- Infrared + Universal Sweep ---
 
     fun triggerIrButton(preset: IrButtonPreset) {
@@ -645,11 +717,53 @@ class FlipperViewModel(application: Application) : AndroidViewModel(application)
     fun toggleNfcReader(activity: Activity, enable: Boolean) {
         if (enable) {
             val started = nfcHal.startReaderMode(activity) { scan -> onNfcScanned(scan) }
-            _uiState.update { it.copy(nfcReaderActive = started) }
+            _uiState.update { it.copy(nfcReaderActive = started, nfcWriteArmed = false) }
         } else {
             nfcHal.stopReaderMode(activity)
-            _uiState.update { it.copy(nfcReaderActive = false) }
+            _uiState.update { it.copy(nfcReaderActive = false, nfcWriteArmed = false) }
         }
+    }
+
+    fun armNfcWrite(activity: Activity, request: NdefWriteRequest) {
+        if (request.primaryValue.isBlank()) {
+            _uiState.update { it.copy(nfcWriteStatus = "Saisis une valeur avant d'écrire.") }
+            return
+        }
+        val started = nfcHal.startWriteMode(activity, request) { res ->
+            res.onSuccess { msg ->
+                feedback.success()
+                val updated = xpStore.addXp(25)
+                _uiState.update {
+                    it.copy(
+                        nfcWriteArmed = false,
+                        nfcReaderActive = false,
+                        nfcWriteStatus = "✅ $msg",
+                        dolphin = updated
+                    )
+                }
+            }.onFailure { err ->
+                feedback.clickBack()
+                _uiState.update {
+                    it.copy(
+                        nfcWriteArmed = false,
+                        nfcReaderActive = false,
+                        nfcWriteStatus = "❌ ${err.message ?: "Échec écriture NFC"}"
+                    )
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                nfcWriteArmed = started,
+                nfcReaderActive = false,
+                nfcWriteStatus = if (started) "Prêt : approche un tag NDEF vierge ou réinscriptible..." else "NFC désactivé ou indisponible."
+            )
+        }
+    }
+
+    fun cancelNfcWrite(activity: Activity) {
+        nfcHal.stopReaderMode(activity)
+        _uiState.update { it.copy(nfcWriteArmed = false, nfcWriteStatus = "Écriture annulée.") }
     }
 
     private fun onNfcScanned(scan: NfcScanResult) {
