@@ -24,6 +24,7 @@
 
 - **[DEAPH-Flipper-v2.0.0-debug.apk](https://github.com/OmenP007/DEAPH-Flipper/releases/download/v2.0.0/DEAPH-Flipper-v2.0.0-debug.apk)** (`66 MB`, Android 12+ / `minSdk 31`, `arm64-v8a` & `x86_64`, debug-signed)
   - SHA-256: `6765EA58AA666371F30ABC7A89E166ADBC8D2715FFB097D801EFF74983E046B4`
+- **Auto-updates via [Obtainium](https://github.com/ImranR98/Obtainium):** add `https://github.com/OmenP007/DEAPH-Flipper` as a GitHub source in Obtainium (use APK regex `arm64-v8a.*\.apk` for smaller single-ABI builds on future releases, or leave blank for universal APKs).
 - All release assets: [Releases / v2.0.0](https://github.com/OmenP007/DEAPH-Flipper/releases/tag/v2.0.0)
 
 ## Screenshots & Live Demo
@@ -112,6 +113,8 @@ We use a structured contributor workflow:
 - `feat/hardware-bridges` — USB-C OTG UART, external Sub-GHz/IR/ESP32 companion protocols, NFC/BLE improvements.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, coding rules, and PR guidelines.
+
+Looking to jump in? Check open **[`good first issue`](https://github.com/OmenP007/DEAPH-Flipper/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)** and **[`help wanted`](https://github.com/OmenP007/DEAPH-Flipper/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)** issues.
 
 ## License & Attribution
 
