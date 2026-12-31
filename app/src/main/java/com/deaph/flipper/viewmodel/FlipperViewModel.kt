@@ -80,7 +80,9 @@ enum class FlipperLcdTheme(val label: String) {
 enum class FlipperShellStyle(val label: String) {
     WHITE("Blanche"),
     BLACK("Noire"),
-    TRANSPARENT("Translucide")
+    TRANSPARENT("Translucide"),
+    AMBER("Ambre"),
+    SLATE("Titane")
 }
 
 enum class FlipperRoute {

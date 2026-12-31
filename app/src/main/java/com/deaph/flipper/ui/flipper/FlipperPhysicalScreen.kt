@@ -111,6 +111,20 @@ private fun paletteFor(style: FlipperShellStyle): ShellPalette = when (style) {
         buttonBg = Color(0xCC242C38),
         buttonIcon = Color(0xFFF1F5F9)
     )
+    FlipperShellStyle.AMBER -> ShellPalette(
+        bodyBrush = listOf(Color(0xD9F59E0B), Color(0xCCA8550A), Color(0xE65C2804)),
+        border = Color(0xFFFBBF24),
+        label = Color(0xFFFFEDD5),
+        buttonBg = Color(0xCC4A2005),
+        buttonIcon = Color(0xFFFFEDD5)
+    )
+    FlipperShellStyle.SLATE -> ShellPalette(
+        bodyBrush = listOf(Color(0xFF475569), Color(0xFF334155), Color(0xFF1E293B)),
+        border = Color(0xFF64748B),
+        label = Color(0xFFE2E8F0),
+        buttonBg = Color(0xFF283548),
+        buttonIcon = Color(0xFFF1F5F9)
+    )
 }
 
 @Composable

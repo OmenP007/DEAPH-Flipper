@@ -732,12 +732,23 @@ private fun SimpleArchiveTab(
     val filtered = if (filterCat == "Tous") state.archiveFiles else state.archiveFiles.filter { it.category == filterCat }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Carte SD virtuelle /ext/", color = Color.White, fontWeight = FontWeight.Bold)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Carte SD /ext/",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             FilledTonalButton(onClick = onPickFirmwareFile) {
                 Icon(Icons.Default.InstallMobile, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Importer Firmware")
+                Text("Importer FW", maxLines = 1, fontSize = 12.sp)
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

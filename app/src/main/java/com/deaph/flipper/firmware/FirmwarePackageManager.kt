@@ -4,10 +4,11 @@ import android.content.Context
 import android.net.Uri
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
@@ -56,6 +57,9 @@ object FirmwarePackageManager {
     private const val PREFS_NAME = "deaph_firmware_prefs"
     private const val KEY_ACTIVE_FW = "active_firmware_id"
     private const val KEY_MENU_STYLE = "menu_style"
+    private const val MAX_ENTRY_BYTES = 48L * 1024L * 1024L
+    private const val MAX_TOTAL_BYTES = 256L * 1024L * 1024L
+    private const val IO_BUFFER_SIZE = 8192
 
     fun parseUpdateManifest(text: String): UpdateManifestInfo? {
         val map = linkedMapOf<String, String>()
@@ -164,10 +168,108 @@ object FirmwarePackageManager {
         return parts.joinToString("/")
     }
 
+    /**
+     * Streams a POSIX/ustar TAR archive entry-by-entry directly to a writer callback
+     * without allocating full entry payloads in RAM.
+     */
+    private fun streamTarEntries(
+        input: InputStream,
+        maxTotalBytes: Long = MAX_TOTAL_BYTES,
+        onEntry: (entryPath: String, isDir: Boolean, writeTo: (OutputStream) -> Unit) -> Unit
+    ) {
+        val header = ByteArray(512)
+        val bis = BufferedInputStream(input, IO_BUFFER_SIZE)
+        var totalWritten = 0L
+
+        fun readFully(buf: ByteArray, len: Int): Boolean {
+            var read = 0
+            while (read < len) {
+                val n = bis.read(buf, read, len - read)
+                if (n <= 0) return false
+                read += n
+            }
+            return true
+        }
+
+        fun skipExact(count: Long) {
+            val skipBuf = ByteArray(IO_BUFFER_SIZE)
+            var rem = count
+            while (rem > 0) {
+                val step = minOf(rem, skipBuf.size.toLong()).toInt()
+                if (!readFully(skipBuf, step)) break
+                rem -= step
+            }
+        }
+
+        fun parseOctal(buf: ByteArray, offset: Int, len: Int): Long {
+            var end = offset + len
+            var start = offset
+            while (start < end && (buf[start].toInt() == 0 || buf[start].toInt() == ' '.code)) start++
+            while (end > start && (buf[end - 1].toInt() == 0 || buf[end - 1].toInt() == ' '.code)) end--
+            var result = 0L
+            for (i in start until end) {
+                val c = buf[i].toInt() and 0xFF
+                if (c in '0'.code..'7'.code) {
+                    result = (result shl 3) or (c - '0'.code).toLong()
+                }
+            }
+            return result
+        }
+
+        while (readFully(header, 512)) {
+            if (header.all { it.toInt() == 0 }) break
+
+            val rawName = String(header, 0, 100, Charsets.UTF_8).trimEnd('\u0000', ' ')
+            val prefix = String(header, 345, 155, Charsets.UTF_8).trimEnd('\u0000', ' ')
+            val fullName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+            val size = parseOctal(header, 124, 12)
+            val typeFlag = header[156].toInt().toChar()
+            val isDir = typeFlag == '5' || fullName.endsWith("/")
+            val sanitized = sanitizeEntryPath(fullName)
+
+            var consumed = false
+            val writer = OutputStreamWriter { out ->
+                consumed = true
+                if (size > MAX_ENTRY_BYTES || totalWritten + size > maxTotalBytes) {
+                    skipExact(size)
+                    throw IllegalStateException("Archive trop volumineuse (limite de sécurité dépassée)")
+                }
+                val buf = ByteArray(IO_BUFFER_SIZE)
+                var rem = size
+                while (rem > 0) {
+                    val step = minOf(rem, buf.size.toLong()).toInt()
+                    val n = bis.read(buf, 0, step)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    rem -= n
+                    totalWritten += n
+                }
+                if (rem > 0) skipExact(rem)
+            }
+
+            if (sanitized.isNotEmpty() && !isDir && size > 0 && size <= MAX_ENTRY_BYTES) {
+                onEntry(sanitized, false) { target -> writer.writeTo(target) }
+                if (!consumed) skipExact(size)
+            } else {
+                if (sanitized.isNotEmpty() && isDir) {
+                    onEntry(sanitized, true) {}
+                }
+                if (size > 0) skipExact(size)
+            }
+
+            val pad = ((512 - (size % 512)) % 512).toInt()
+            if (pad > 0) skipExact(pad.toLong())
+        }
+    }
+
+    private fun interface OutputStreamWriter {
+        fun writeTo(out: OutputStream)
+    }
+
     fun builtInFirmware(): InstalledFirmware = InstalledFirmware(
         id = "builtin-deaph",
         name = "DEAPH-Flipper Core",
-        version = "2.0.0",
+        version = "2.1.0",
         target = "android",
         sourceFile = "built-in",
         hasStm32Dfu = false,
@@ -238,10 +340,6 @@ object FirmwarePackageManager {
             .edit().putString(KEY_MENU_STYLE, style.name).apply()
     }
 
-    /**
-     * Installs a Flipper firmware update package (.tgz / .tar.gz) or resource/payload pack (.zip)
-     * into /ext/update/<id>/ and syncs usable payloads, IR, NFC dicts, JS scripts, and Dolphin assets.
-     */
     fun installFromUri(
         context: Context,
         uri: Uri,
@@ -250,7 +348,29 @@ object FirmwarePackageManager {
         onProgress: (stage: String, pct: Int) -> Unit
     ): Result<InstalledFirmware> {
         return runCatching {
-            onProgress("Lecture du paquet...", 10)
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Impossible de lire le fichier sélectionné")
+            val profile = stream.use { input ->
+                installFromStream(input, displayName, extRoot, onProgress).getOrThrow()
+            }
+            setActiveFirmwareId(context, profile.id)
+            setPreferredMenuStyle(context, profile.menuStyle)
+            profile
+        }
+    }
+
+    /**
+     * Streams a Flipper firmware update package (.tgz / .tar.gz / .tar) or resource/payload pack (.zip)
+     * directly to disk under /ext/update/<id>/ without buffering the whole archive in RAM.
+     */
+    fun installFromStream(
+        input: InputStream,
+        displayName: String,
+        extRoot: File,
+        onProgress: (stage: String, pct: Int) -> Unit
+    ): Result<InstalledFirmware> {
+        return runCatching {
+            onProgress("Ouverture du paquet...", 10)
             val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
             val id = "fw_${System.currentTimeMillis()}"
             val updateRoot = File(extRoot, "update").apply { mkdirs() }
@@ -259,103 +379,118 @@ object FirmwarePackageManager {
 
             var manifest: UpdateManifestInfo? = null
             var hasDfu = false
-            var resourcesBytes = 0
-            var rawResourcesThs: ByteArray? = null
-            var rawResourcesTar: ByteArray? = null
+            var resourcesCount = 0
+            var totalBytesExtracted = 0L
+            var resourcesThsFile: File? = null
+            var resourcesTarFile: File? = null
             val lower = safeName.lowercase()
 
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val rawBytes = stream.readBytes()
-                onProgress("Analyse de l'archive...", 25)
-
-                fun handleExtractedFile(entryPath: String, data: ByteArray) {
-                    val base = entryPath.substringAfterLast('/')
-                    when {
-                        base.equals("update.fuf", ignoreCase = true) -> {
-                            manifest = parseUpdateManifest(data.decodeToString())
-                            File(fwDir, "update.fuf").writeBytes(data)
-                        }
-                        base.endsWith(".dfu", ignoreCase = true) -> {
-                            hasDfu = true
-                            File(fwDir, base).writeBytes(data)
-                        }
-                        base.equals("resources.ths", ignoreCase = true) -> {
-                            rawResourcesThs = data
-                        }
-                        base.equals("resources.tar", ignoreCase = true) -> {
-                            rawResourcesTar = data
-                        }
-                        isUsefulResource(entryPath) -> {
-                            val outFile = File(resDir, entryPath)
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeBytes(data)
-                            resourcesBytes++
-                        }
-                    }
-                }
-
+            fun writeStreamedEntry(entryPath: String, writer: (java.io.OutputStream) -> Unit) {
+                val base = entryPath.substringAfterLast('/')
                 when {
-                    lower.endsWith(".tgz") || lower.endsWith(".tar.gz") -> {
-                        GZIPInputStream(ByteArrayInputStream(rawBytes)).use { gz ->
-                            extractTarStream(gz) { path, isDir, bytes ->
-                                if (!isDir) handleExtractedFile(path, bytes)
-                            }
-                        }
+                    base.equals("update.fuf", ignoreCase = true) -> {
+                        val outFile = File(fwDir, "update.fuf")
+                        FileOutputStream(outFile).use { writer(it) }
+                        manifest = parseUpdateManifest(outFile.readText(Charsets.UTF_8))
                     }
-                    lower.endsWith(".tar") -> {
-                        extractTarStream(ByteArrayInputStream(rawBytes)) { path, isDir, bytes ->
-                            if (!isDir) handleExtractedFile(path, bytes)
-                        }
+                    base.endsWith(".dfu", ignoreCase = true) -> {
+                        hasDfu = true
+                        val outFile = File(fwDir, base)
+                        FileOutputStream(outFile).use { writer(it) }
                     }
-                    lower.endsWith(".zip") -> {
-                        ZipInputStream(ByteArrayInputStream(rawBytes)).use { zis ->
-                            var entry = zis.nextEntry
-                            while (entry != null) {
-                                if (!entry.isDirectory) {
-                                    val clean = sanitizeEntryPath(entry.name)
-                                    val baos = ByteArrayOutputStream()
-                                    val buf = ByteArray(4096)
-                                    var n = zis.read(buf)
-                                    while (n > 0) {
-                                        baos.write(buf, 0, n)
-                                        n = zis.read(buf)
-                                    }
-                                    handleExtractedFile(clean, baos.toByteArray())
-                                }
-                                zis.closeEntry()
-                                entry = zis.nextEntry
-                            }
-                        }
+                    base.equals("resources.ths", ignoreCase = true) -> {
+                        val outFile = File(fwDir, "resources.ths")
+                        FileOutputStream(outFile).use { writer(it) }
+                        resourcesThsFile = outFile
                     }
-                    else -> {
-                        throw IllegalArgumentException("Format non supporté : choisis un fichier .tgz, .tar.gz, .tar ou .zip")
+                    base.equals("resources.tar", ignoreCase = true) -> {
+                        val outFile = File(fwDir, "resources.tar")
+                        FileOutputStream(outFile).use { writer(it) }
+                        resourcesTarFile = outFile
                     }
-                }
-            } ?: throw IllegalStateException("Impossible de lire le fichier sélectionné")
-
-            // Decompress Flipper Heatshrink resources.ths if present
-            rawResourcesThs?.let { ths ->
-                onProgress("Décompression resources.ths...", 55)
-                val tarData = HeatshrinkDecoder.decodeResourceStream(ths)
-                extractTarStream(ByteArrayInputStream(tarData)) { path, isDir, bytes ->
-                    if (!isDir && isUsefulResource(path)) {
-                        val outFile = File(resDir, path)
+                    isUsefulResource(entryPath) -> {
+                        val outFile = File(resDir, entryPath)
                         outFile.parentFile?.mkdirs()
-                        outFile.writeBytes(bytes)
-                        resourcesBytes++
+                        FileOutputStream(outFile).use { writer(it) }
+                        resourcesCount++
                     }
                 }
             }
-            rawResourcesTar?.let { tarData ->
-                onProgress("Extraction resources.tar...", 60)
-                extractTarStream(ByteArrayInputStream(tarData)) { path, isDir, bytes ->
+
+            onProgress("Extraction en streaming...", 25)
+            when {
+                lower.endsWith(".tgz") || lower.endsWith(".tar.gz") -> {
+                    GZIPInputStream(BufferedInputStream(input, IO_BUFFER_SIZE), IO_BUFFER_SIZE).use { gz ->
+                        streamTarEntries(gz) { path, isDir, writeTo ->
+                            if (!isDir) writeStreamedEntry(path, writeTo)
+                        }
+                    }
+                }
+                lower.endsWith(".tar") -> {
+                    streamTarEntries(input) { path, isDir, writeTo ->
+                        if (!isDir) writeStreamedEntry(path, writeTo)
+                    }
+                }
+                lower.endsWith(".zip") -> {
+                    ZipInputStream(BufferedInputStream(input, IO_BUFFER_SIZE)).use { zis ->
+                        val buf = ByteArray(IO_BUFFER_SIZE)
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                val clean = sanitizeEntryPath(entry.name)
+                                if (clean.isNotEmpty()) {
+                                    writeStreamedEntry(clean) { out ->
+                                        var entryWritten = 0L
+                                        var n = zis.read(buf)
+                                        while (n > 0) {
+                                            entryWritten += n
+                                            totalBytesExtracted += n
+                                            if (entryWritten > MAX_ENTRY_BYTES || totalBytesExtracted > MAX_TOTAL_BYTES) {
+                                                throw IllegalStateException("Archive ZIP trop volumineuse (limite de sécurité dépassée)")
+                                            }
+                                            out.write(buf, 0, n)
+                                            n = zis.read(buf)
+                                        }
+                                    }
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+                else -> {
+                    throw IllegalArgumentException("Format non supporté : choisis un fichier .tgz, .tar.gz, .tar ou .zip")
+                }
+            }
+
+            // Decompress Flipper Heatshrink resources.ths from disk if present
+            resourcesThsFile?.let { thsFile ->
+                onProgress("Décompression resources.ths...", 55)
+                val tarData = HeatshrinkDecoder.decodeResourceStream(thsFile.readBytes())
+                streamTarEntries(ByteArrayInputStream(tarData)) { path, isDir, writeTo ->
                     if (!isDir && isUsefulResource(path)) {
                         val outFile = File(resDir, path)
                         outFile.parentFile?.mkdirs()
-                        outFile.writeBytes(bytes)
-                        resourcesBytes++
+                        FileOutputStream(outFile).use { out -> writeTo(out) }
+                        resourcesCount++
                     }
                 }
+                thsFile.delete()
+            }
+            resourcesTarFile?.let { tarFile ->
+                onProgress("Extraction resources.tar...", 60)
+                FileInputStream(tarFile).use { fis ->
+                    streamTarEntries(fis) { path, isDir, writeTo ->
+                        if (!isDir && isUsefulResource(path)) {
+                            val outFile = File(resDir, path)
+                            outFile.parentFile?.mkdirs()
+                            FileOutputStream(outFile).use { out -> writeTo(out) }
+                            resourcesCount++
+                        }
+                    }
+                }
+                tarFile.delete()
             }
 
             onProgress("Synchronisation /ext/...", 80)
@@ -416,7 +551,7 @@ object FirmwarePackageManager {
                 target = fwTarget,
                 sourceFile = safeName,
                 hasStm32Dfu = hasDfu,
-                resourcesCount = resourcesBytes,
+                resourcesCount = resourcesCount,
                 dolphinCount = dolphinDirs.size,
                 badUsbCount = badUsbCount,
                 jsCount = jsCount,
@@ -443,8 +578,6 @@ object FirmwarePackageManager {
                 }
             )
 
-            setActiveFirmwareId(context, profile.id)
-            setPreferredMenuStyle(context, profile.menuStyle)
             onProgress("Firmware installé !", 100)
             profile
         }
